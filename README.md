@@ -1,12 +1,21 @@
-# savings-book
-ai savingsbook slop i do for fun
+# Saving Book
 
-made to easily import my already existing savings book, so it only follows specific format for table input.
+![Preview](preview.png)
 
-example of the data imported:
-<img width="959" height="1101" alt="image" src="https://github.com/user-attachments/assets/addc6b21-681d-4731-8b93-1260c02d010c" />
+## Run
+    APP_PASSWORD='a-long-password' npm start
+Open http://localhost:3000. The username can be anything.
 
-including editable data rows, in case of a mistake:
-<img width="971" height="583" alt="image" src="https://github.com/user-attachments/assets/4ae3fa0f-1060-42ab-8fc9-026a1485b2f7" />
+## Files
+- `public/index.html`: page layout
+- `public/styles.css`: looks
+- `public/js/app.js`: buttons, form, table
+- `public/js/excel.js`: import and export
+- `public/js/storage.js`: saving and loading
+- `public/js/charts.js`: charts
+- `public/js/format.js`: small helpers
+- `server.js`: password and data storage
 
-
+## Hosting
+Use a host that runs Node, has HTTPS and keeps files on a persistent disk.
+Set `APP_PASSWORD`, and set `DATA_FILE` to a path on that disk.
