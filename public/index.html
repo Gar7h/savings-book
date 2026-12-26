@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Saving Book</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main>
+  <h1>My saving book</h1>
+  <p id="msg" role="status">Loading…</p>
+  <div id="app" hidden>
+    <div id="balance">Money you have now <strong id="now"></strong></div>
+    <form class="row" id="form">
+      <input id="f-date" type="date" required aria-label="Date">
+      <input id="f-act" required maxlength="120" placeholder="Activity" aria-label="Activity">
+      <select id="f-type" aria-label="Type">
+        <option value="db">Spent (DB)</option>
+        <option value="cr">Earned (CR)</option>
+      </select>
+      <input id="f-amt" type="number" min="0.01" step="any" required placeholder="Amount (Rp)" aria-label="Amount">
+      <button id="f-save">Add entry</button>
+      <button id="f-cancel" type="button" hidden>Cancel edit</button>
+    </form>
+    <div class="row">
+      <label class="button">Import from Excel <input id="file" type="file" accept=".xlsx,.xls,.csv" hidden></label>
+      <button id="backup" type="button">Download backup</button>
+    </div>
+    <div class="row">
+      <label>Year <select id="year"></select></label>
+      <label>Month <select id="month"></select></label>
+      <input id="search" type="search" placeholder="Search activity" aria-label="Search activity">
+    </div>
+    <p>Earned: <strong id="cr"></strong> · Spent: <strong id="db"></strong> · Difference: <strong id="net"></strong></p>
+    <h2>Month by month</h2>
+    <div class="chart"><canvas id="trend"></canvas></div>
+    <h2>Where the money went</h2>
+    <div class="chart"><canvas id="activities"></canvas></div>
+    <h2>Entries</h2>
+    <div class="table"><table id="list"></table></div>
+  </div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="js/format.js"></script>
+<script src="js/excel.js"></script>
+<script src="js/storage.js"></script>
+<script src="js/charts.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
