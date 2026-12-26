@@ -1,0 +1,131 @@
+// Screen logic: show the data and handle clicks.
+const $ = id => document.getElementById(id);
+let data = { opening: 0, entries: [] };
+let editingId = null;
+let saving = false;
+
+const say = text => { $('msg').textContent = text; };
+
+async function commit(next, done) {
+  if (saving) return false;
+  saving = true;
+  say('Saving…');
+  try {
+    await Storage.save(next);
+    data = next;
+    refresh();
+    say(done);
+    return true;
+  } catch (err) {
+    console.error(err);
+    say('Not saved. ' + err.message);
+    return false;
+  } finally {
+    saving = false;
+  }
+}
+
+function options(select, values, label, allText) {
+  const before = select.options.length ? select.value : null;
+  select.innerHTML = values.map(v => `<option value="${v}">${label(v)}</option>`).join('') + `<option value="">${allText}</option>`;
+  if (before !== null && (before === '' || values.includes(before))) select.value = before;
+}
+
+function refresh() {
+  $('now').textContent = rupiah(balanceOf(data));
+  const dated = data.entries.filter(e => e.d);
+  options($('year'), [...new Set(dated.map(e => e.d.slice(0, 4)))].sort().reverse(), y => y, 'All years');
+  const year = $('year').value;
+  const inYear = data.entries.filter(e => !year || (e.d || '').startsWith(year));
+  options($('month'), [...new Set(inYear.filter(e => e.d).map(e => e.d.slice(5, 7)))].sort().reverse(), m => MONTHS[m - 1], 'All months');
+  const month = $('month').value;
+  const shown = inYear.filter(e => !month || (e.d || '').slice(5, 7) === month);
+
+  $('cr').textContent = rupiah(total(shown, 'cr'));
+  $('db').textContent = rupiah(total(shown, 'db'));
+  $('net').textContent = rupiah(total(shown, 'cr') - total(shown, 'db'));
+
+  const query = $('search').value.toLowerCase();
+  $('list').innerHTML = '<tr><th>Date</th><th>Activity</th><th>CR</th><th>DB</th><th></th></tr>' +
+    shown.filter(e => e.act.toLowerCase().includes(query))
+      .sort((a, b) => (b.d || '').localeCompare(a.d || ''))
+      .map(e => `<tr>
+        <td>${e.d ? e.d.split('-').reverse().join('/') : ''}</td>
+        <td>${escapeHtml(e.act)}</td>
+        <td>${e.cr ? rupiah(e.cr) : ''}</td>
+        <td>${e.db ? rupiah(e.db) : ''}</td>
+        <td><button data-edit="${escapeHtml(e.id)}">Edit</button> <button data-delete="${escapeHtml(e.id)}">Delete</button></td>
+      </tr>`).join('');
+  drawCharts(inYear, shown);
+}
+
+function resetForm() {
+  editingId = null;
+  $('f-act').value = $('f-amt').value = '';
+  $('f-save').textContent = 'Add entry';
+  $('f-cancel').hidden = true;
+}
+
+$('form').onsubmit = async event => {
+  event.preventDefault();
+  const type = $('f-type').value;
+  const old = data.entries.find(e => e.id === editingId);
+  const entry = { id: editingId || newId(), d: $('f-date').value, act: $('f-act').value.trim() || '(no activity)', cr: 0, db: 0 };
+  entry[type] = Number($('f-amt').value);
+  if (old && old.cr && old.db) entry[type === 'cr' ? 'db' : 'cr'] = old[type === 'cr' ? 'db' : 'cr'];
+  const entries = old ? data.entries.map(e => (e.id === old.id ? entry : e)) : [...data.entries, entry];
+  if (await commit({ ...data, entries }, 'Saved.')) resetForm();
+};
+
+$('f-cancel').onclick = resetForm;
+
+$('list').onclick = event => {
+  const { edit, delete: remove } = event.target.dataset;
+  if (edit) {
+    const e = data.entries.find(x => x.id === edit);
+    const type = e.db ? 'db' : 'cr';
+    editingId = e.id;
+    $('f-date').value = e.d || '';
+    $('f-act').value = e.act;
+    $('f-type').value = type;
+    $('f-amt').value = e[type];
+    $('f-save').textContent = 'Save changes';
+    $('f-cancel').hidden = false;
+    $('form').scrollIntoView({ block: 'center' });
+  }
+  if (remove && confirm('Delete this entry?')) {
+    if (remove === editingId) resetForm();
+    commit({ ...data, entries: data.entries.filter(e => e.id !== remove) }, 'Deleted.');
+  }
+};
+
+$('file').onchange = async event => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  try {
+    const found = await importFile(file);
+    if (!found) return say('No entries found. The sheet needs CR, DB and Date headers.');
+    const question = `Replace everything with ${found.data.entries.length} entries from "${found.name}"? Balance: ${rupiah(balanceOf(found.data))}`;
+    if (confirm(question)) { resetForm(); await commit(found.data, 'Imported.'); }
+  } catch (err) {
+    console.error(err);
+    say('Could not read that file.');
+  }
+};
+
+$('backup').onclick = () => exportFile(data);
+$('year').onchange = $('month').onchange = $('search').oninput = refresh;
+
+(async () => {
+  try {
+    data = await Storage.load();
+    $('app').hidden = false;
+    $('f-date').value = new Date().toLocaleDateString('en-CA');
+    refresh();
+    say(Storage.onServer ? 'Saving to your server.' : 'Saving in this browser only.');
+  } catch (err) {
+    console.error(err);
+    say('Could not load your entries. ' + err.message);
+  }
+})();
