@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sheet Lens: my saving book</title>
+<meta name="claude:search" content="Keep a saving book: import it from Excel or add entries, then see the current balance, then income and spending by year and month. Charts by activity and a searchable list of entries. A personal money tracker.">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@700&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef2f6;--card:#fff;--ink:#16263d;--mute:#56677f;--line:#cbd5e2;--acc:#3346c9;--in:#13795f;--out:#b3364a;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#101a2b;--card:#17243a;--ink:#e8eef8;--mute:#9fb0c9;--line:#2e405e;--acc:#93a2ff;--in:#55cfaa;--out:#ff8d9d;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#101a2b;--card:#17243a;--ink:#e8eef8;--mute:#9fb0c9;--line:#2e405e;--acc:#93a2ff;--in:#55cfaa;--out:#ff8d9d;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "IBM Plex Sans",system-ui,sans-serif}
+main{max-width:900px;margin:auto;padding:20px 16px}
+h1,h2,b.big{font-family:"Bricolage Grotesque",system-ui,sans-serif;line-height:1.2}
+h1{margin:0 0 8px}h2{font-size:1.2rem;margin:28px 0 8px}
+p{color:var(--mute)}
+input,select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:4px;padding:6px 10px;max-width:100%}
+:focus-visible{outline:3px solid var(--acc)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+#bal{position:sticky;top:env(safe-area-inset-top,0px);background:var(--card);border:2px solid var(--acc);padding:10px 16px;z-index:2}
+b.big{display:block;font-size:2rem}
+.three{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px}
+.three div{background:var(--card);border:1px solid var(--line);padding:10px 14px}
+.three b{display:block;font-size:1.3rem}
+.in{color:var(--in)}.out{color:var(--out)}
+.chart{position:relative;height:280px;background:var(--card);border:1px solid var(--line);padding:10px}
+.wrap{overflow:auto;max-height:480px;background:var(--card);border:1px solid var(--line)}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{border-bottom:1px solid var(--line);padding:6px 10px;text-align:left}
+th{position:sticky;top:0;background:var(--card)}
+.n{white-space:nowrap}
+td:last-child{white-space:nowrap}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>My saving book</h1>
+<p id="msg" role="status">Loading your saved entries…</p>
+<div id="tools" hidden>
+<form class="row" id="add">
+<input id="adate" type="date" required aria-label="Date">
+<input id="aact" required placeholder="Activity" aria-label="Activity" maxlength="120">
+<select id="atype" aria-label="Type"><option value="db">Spent (DB)</option><option value="cr">Earned (CR)</option></select>
+<input id="aamt" type="number" min="0.01" step="any" required placeholder="Amount (Rp)" aria-label="Amount in rupiah">
+<button id="go">Add entry</button>
+<button type="button" id="cancel" hidden>Cancel edit</button>
+</form>
+<div class="row"><button type="button" id="backup">Download backup (Excel)</button></div>
+<details><summary>Import from Excel</summary>
+<p>Importing replaces everything saved here with the chosen sheet. It needs columns named Activity, CR, DB and Date.</p>
+<div class="row"><input type="file" id="file" accept=".xlsx,.xls,.csv"><select id="sheet" aria-label="Sheet" hidden></select><button type="button" id="save" hidden></button></div>
+</details>
+</div>
+<div id="app" hidden>
+<div id="bal">Money you have now<b class="big" id="now"></b></div>
+<div class="row">
+<label>Year <select id="year"></select></label>
+<label>Month <select id="month"></select></label>
+</div>
+<div class="three">
+<div>Earned (CR)<b class="in" id="cr"></b></div>
+<div>Spent (DB)<b class="out" id="db"></b></div>
+<div>Earned minus spent<b id="net"></b></div>
+</div>
+<h2 id="mt"></h2>
+<div class="chart"><canvas id="trend"></canvas></div>
+<h2>Where the money went</h2>
+<div class="chart"><canvas id="acts"></canvas></div>
+<h2>Entries</h2>
+<div class="row"><input type="search" id="q" placeholder="Search activity" aria-label="Search activity"></div>
+<div class="wrap"><table id="list"></table></div>
+</div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
+const esc=v=>String(v).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const rp=n=>(n<0?'-':'')+'Rp '+Math.abs(n).toLocaleString('id-ID',{maximumFractionDigits:2});
+const pad=n=>String(n).padStart(2,'0');
+let book=[],charts=[];
+
+function money(v){
+  if(typeof v==='number')return v;
+  let s=String(v??'').replace(/[^\d.,-]/g,'');
+  if(/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(s))s=s.replace(/\./g,'').replace(',','.');
+  else if(/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s))s=s.replace(/,/g,'');
+  else s=s.replace(',','.');
+  return parseFloat(s)||0;
+}
+function date(v,cell){
+  if(cell&&cell.t==='n'&&v>20000&&v<80000){const d=XLSX.SSF.parse_date_code(v);return d.y+'-'+pad(d.m)+'-'+pad(d.d);}
+  const s=String(v??'').trim().toLowerCase();
+  let m,y,mo,d;
+  if(m=s.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/))[,y,mo,d]=m;
+  else if(m=s.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2,4})$/))[,d,mo,y]=m;
+  else if(m=s.match(/^(\d{1,2})[\s-]+([a-z]+)[\s-]+(\d{2,4})$/)){
+    d=m[1];y=m[3];
+    const k=m[2].slice(0,3);
+    mo={jan:1,feb:2,mar:3,apr:4,may:5,mei:5,jun:6,jul:7,aug:8,agu:8,sep:9,oct:10,okt:10,nov:11,dec:12,des:12}[k];
+  }else return null;
+  y=+y;if(y<100)y+=2000;
+  return mo>=1&&mo<=12&&d>=1&&d<=31?y+'-'+pad(mo)+'-'+pad(d):null;
+}
+function readSheet(ws,name){
+  if(!ws['!ref'])return null;
+  const range=XLSX.utils.decode_range(ws['!ref']);
+  const raw=XLSX.utils.sheet_to_json(ws,{header:1,defval:null,range:{s:{r:0,c:0},e:range.e}});
+  const names={act:['activity'],cr:['cr','credit'],db:['db','debit'],date:['date','tanggal'],now:['now']};
+  let h=-1,c={};
+  for(let r=0;r<Math.min(30,raw.length)&&h<0;r++){
+    const low=(raw[r]||[]).map(x=>String(x??'').trim().toLowerCase());
+    for(const k in names)c[k]=low.findIndex(x=>names[k].includes(x));
+    if(c.cr>=0&&c.db>=0&&c.date>=0)h=r;
+  }
+  if(h<0)return null;
+  const out={name,rows:[],opening:0,filled:0,undated:0};
+  let last=null,first=true;
+  for(let r=h+1;r<raw.length;r++){
+    const x=raw[r]||[],cr=money(x[c.cr]),db=money(x[c.db]);
+    if(!cr&&!db)continue;
+    const act=String(x[c.act]??'').trim()||'(no activity)';
+    if(/^(grand )?total\b/i.test(act))continue;
+    if(first&&c.now>=0&&x[c.now]!==null&&x[c.now]!=='')out.opening=money(x[c.now])-cr+db;
+    first=false;
+    let d=date(x[c.date],ws[XLSX.utils.encode_cell({r,c:c.date})]);
+    if(d)last=d;
+    else if(last){d=last;out.filled++;}
+    else out.undated++;
+    out.rows.push({d,act,cr,db});
+  }
+  return out;
+}
+let state={rows:[],opening:0},months={},opening=0,path='',db,found=[],busy=false;
+const current=()=>state;
+const say=t=>$('msg').textContent=t;
+function refresh(){
+  state={opening,rows:Object.entries(months).flatMap(([k,list])=>list.map((r,i)=>({...r,k,i})))};
+  $('app').hidden=false;
+  $('now').textContent=rp(opening+state.rows.reduce((a,r)=>a+r.cr-r.db,0));
+  const y=$('year').value,m=$('month').value,had=$('year').options.length>1;
+  const years=[...new Set(state.rows.filter(r=>r.d).map(r=>r.d.slice(0,4)))].sort().reverse();
+  $('year').innerHTML=years.map(v=>'<option>'+v+'</option>').join('')+'<option value="">All years</option>';
+  if(had&&(!y||years.includes(y)))$('year').value=y;
+  pickYear();
+  if(had&&[...$('month').options].some(o=>o.value===m)){$('month').value=m;render();}
+}
+async function write(job,done){
+  if(busy)return false;
+  busy=true;say('Saving…');
+  try{await job();say(done);return true;}
+  catch(_){say('Could not save. Check your connection, reload the page and check your entries.');return false;}
+  finally{busy=false;}
+}
+const putMonth=(k,list)=>list.length?db.doc(path+'/'+k).set({entries:list}):db.doc(path+'/'+k).delete();
+$('add').onsubmit=async e=>{
+  e.preventDefault();
+  const d=$('adate').value,amt=+$('aamt').value,k='m-'+d.slice(0,7),t=$('atype').value;
+  const row={d,act:$('aact').value.trim()||'(no activity)',cr:t==='cr'?amt:0,db:t==='db'?amt:0};
+  if(editing){
+    const old=editing,list=months[old.k]||[],i=list.findIndex(r=>JSON.stringify(r)===old.json);
+    if(i<0){stopEdit();say('That entry has changed. Press Edit on it again.');return;}
+    const was=list[i],other=t==='cr'?'db':'cr';
+    if(was.cr&&was.db)row[other]=was[other];
+    const ok=await write(async()=>{
+      if(k===old.k)await putMonth(k,list.map((r,j)=>j===i?row:r));
+      else{await putMonth(k,[...(months[k]||[]),row]);await putMonth(old.k,list.filter((_,j)=>j!==i));}
+    },'Changes saved.');
+    if(ok)stopEdit();
+  }else if(await write(()=>putMonth(k,[...(months[k]||[]),row]),'Entry saved.')){$('aact').value='';$('aamt').value='';}
+};
+let editing=null;
+function stopEdit(){
+  editing=null;$('aact').value='';$('aamt').value='';
+  $('go').textContent='Add entry';$('cancel').hidden=true;
+}
+$('cancel').onclick=()=>{stopEdit();say('');};
+function startEdit(k,i){
+  const r=months[k][i],t=r.db?'db':'cr';
+  editing={k,json:JSON.stringify(r)};
+  $('adate').value=r.d||'';$('aact').value=r.act;$('atype').value=t;$('aamt').value=r[t];
+  $('go').textContent='Save changes';$('cancel').hidden=false;
+  say('Editing “'+r.act+'”. Change it above, then press Save changes.');
+  $('msg').scrollIntoView({block:'center'});$('aact').focus({preventScroll:true});
+}
+$('list').onclick=e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.className==='edit'){startEdit(b.dataset.k,+b.dataset.i);return;}
+  if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Confirm delete';return;}
+  const k=b.dataset.k;
+  write(()=>putMonth(k,months[k].filter((_,i)=>i!==+b.dataset.i)),'Entry deleted.');
+};
+$('file').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  $('sheet').hidden=$('save').hidden=true;
+  try{
+    const wb=XLSX.read(await f.arrayBuffer(),{type:'array'});
+    found=wb.SheetNames.map(n=>readSheet(wb.Sheets[n],n)).filter(x=>x&&x.rows.length);
+    if(!found.length){say('No entries found. Check that one sheet has headers named CR, DB and Date.');return;}
+    $('sheet').innerHTML=found.map((x,i)=>'<option value="'+i+'">'+esc(x.name)+'</option>').join('');
+    $('sheet').value=found.length-1;$('sheet').hidden=found.length<2;$('save').hidden=false;
+    preview();
+  }catch(_){say('Could not read that file. Check that it is an unprotected Excel or CSV file.');}
+  e.target.value='';
+};
+function preview(){
+  const x=found[+$('sheet').value];
+  $('save').textContent=(state.rows.length?'Replace saved entries with ':'Save ')+x.rows.length+' entries';
+  say('Balance in this sheet: '+rp(x.opening+x.rows.reduce((a,r)=>a+r.cr-r.db,0))+'.'+(x.filled?' '+x.filled+' undated entries will use the date above them.':''));
+}
+$('sheet').onchange=preview;
+$('save').onclick=async()=>{
+  const x=found[+$('sheet').value],next={};
+  x.rows.forEach(r=>{const k=r.d?'m-'+r.d.slice(0,7):'m-undated';(next[k]=next[k]||[]).push(r);});
+  const old=Object.keys(months).filter(k=>!next[k]);
+  const ok=await write(async()=>{
+    for(const k in next)await putMonth(k,next[k]);
+    for(const k of old)await putMonth(k,[]);
+    await db.doc(path+'/meta').set({opening:x.opening});
+  },'Imported and saved.');
+  if(ok)$('save').hidden=true;
+};
+function pickYear(){
+  const y=$('year').value;
+  const ms=[...new Set(current().rows.filter(r=>r.d&&(!y||r.d.startsWith(y))).map(r=>r.d.slice(5,7)))].sort().reverse();
+  $('month').innerHTML=ms.map(m=>'<option value="'+m+'">'+MONTHS[m-1]+'</option>').join('')+'<option value="">All months</option>';
+  render();
+}
+function render(){
+  const y=$('year').value,m=$('month').value,q=$('q').value.toLowerCase();
+  const all=current().rows;
+  const inYear=all.filter(r=>!y||(r.d&&r.d.startsWith(y)));
+  const rows=inYear.filter(r=>!m||(r.d&&r.d.slice(5,7)===m));
+  const sum=(a,k)=>a.reduce((t,r)=>t+r[k],0);
+  const cr=sum(rows,'cr'),db=sum(rows,'db');
+  $('cr').textContent=rp(cr);$('db').textContent=rp(db);$('net').textContent=rp(cr-db);
+  $('list').innerHTML='<tr><th>Date</th><th>Activity</th><th class="n">CR</th><th class="n">DB</th><th></th></tr>'+
+    rows.filter(r=>r.act.toLowerCase().includes(q)).sort((a,b)=>(b.d||'').localeCompare(a.d||'')).map(r=>'<tr><td class="n">'+(r.d?r.d.split('-').reverse().join('/'):'')+'</td><td>'+esc(r.act)+'</td><td class="n in">'+(r.cr?rp(r.cr):'')+'</td><td class="n out">'+(r.db?rp(r.db):'')+'</td><td><button type="button" class="edit" data-k="'+r.k+'" data-i="'+r.i+'">Edit</button> <button type="button" data-k="'+r.k+'" data-i="'+r.i+'">Delete</button></td></tr>').join('');
+  charts.forEach(c=>c.destroy());
+  const css=getComputedStyle(document.documentElement),col=n=>css.getPropertyValue(n).trim();
+  Chart.defaults.color=col('--mute');Chart.defaults.borderColor=col('--line');
+  const by={};
+  inYear.forEach(r=>{if(!r.d)return;const k=r.d.slice(0,7);by[k]=by[k]||{cr:0,db:0};by[k].cr+=r.cr;by[k].db+=r.db;});
+  const keys=Object.keys(by).sort();
+  $('mt').textContent=y?'Month by month in '+y:'Month by month';
+  const top={};
+  rows.forEach(r=>{if(r.db){const k=r.act.toLowerCase();top[k]=top[k]||[r.act,0];top[k][1]+=r.db;}});
+  const acts=Object.values(top).sort((a,b)=>b[1]-a[1]).slice(0,10);
+  charts=[
+    new Chart($('trend'),{type:'bar',data:{labels:keys.map(k=>MONTHS[k.slice(5)-1].slice(0,3)+' '+k.slice(0,4)),datasets:[{label:'Earned',data:keys.map(k=>by[k].cr),backgroundColor:col('--in')},{label:'Spent',data:keys.map(k=>by[k].db),backgroundColor:col('--out')}]},options:{maintainAspectRatio:false}}),
+    new Chart($('acts'),{type:'bar',data:{labels:acts.map(a=>a[0]),datasets:[{label:'Spent',data:acts.map(a=>a[1]),backgroundColor:col('--out')}]},options:{indexAxis:'y',maintainAspectRatio:false,plugins:{legend:{display:false}}}})
+  ];
+}
+$('backup').onclick=()=>{
+  let now=state.opening;
+  const out=[['Date','Activity','CR','DB','NOW']];
+  [...state.rows].sort((a,b)=>(a.d||'').localeCompare(b.d||'')).forEach(r=>{now+=r.cr-r.db;out.push([r.d||'',r.act,r.cr,r.db,now]);});
+  const wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(out),'Saving book');
+  XLSX.writeFile(wb,'saving-book-backup.xlsx');
+};
+$('year').onchange=pickYear;$('month').onchange=render;$('q').oninput=render;
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{if(db)render();});
+(async()=>{
+  const n=new Date();$('adate').value=n.getFullYear()+'-'+pad(n.getMonth()+1)+'-'+pad(n.getDate());
+  try{
+    const STORE='savingbook-v2';
+    let data=JSON.parse(localStorage.getItem(STORE)||'{}'),notify=()=>{};
+    const commit=next=>{localStorage.setItem(STORE,JSON.stringify(next));data=next;notify();};
+    db={
+      collection:()=>({onSnapshot(cb){notify=()=>cb({docs:Object.entries(data).map(([id,v])=>({id,data:()=>JSON.parse(JSON.stringify(v))}))});notify();}}),
+      doc:p=>{const id=p.split('/').pop();return{
+        set:async v=>commit({...data,[id]:v}),
+        delete:async()=>{const next={...data};delete next[id];commit(next);}
+      };}
+    };
+    path='book';
+    db.collection(path).onSnapshot(snap=>{
+      if(snap.metadata&&snap.metadata.fromCache)return;
+      months={};opening=0;
+      snap.docs.forEach(d=>{const v=d.data();if(d.id==='meta')opening=v.opening||0;else months[d.id]=v.entries||[];});
+      $('tools').hidden=false;say(Object.keys(months).length?'':'Nothing saved yet. Import your Excel file or add an entry.');
+      refresh();
+    },()=>say('Could not load your entries. Reload the page to try again.'));
+  }catch(_){say('Could not open saved entries. Check that this browser allows site storage.');}
+})();
+</script>
+</body>
+</html>
